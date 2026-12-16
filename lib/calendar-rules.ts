@@ -114,3 +114,55 @@ export function doneBlocks(r: {
   if (r.scheduledStart && r.actualMinutes > 0) return [{ id: r.id, title: r.title, start: new Date(r.scheduledStart), minutes: r.actualMinutes }];
   return [];
 }
+
+export const SLOT_MINUTES = 15;
+export const SLOTS_PER_HOUR = 60 / SLOT_MINUTES;
+export const SLOTS_PER_DAY = 24 * SLOTS_PER_HOUR;
+
+const clampSlot = (slot: number) => Math.max(0, Math.min(SLOTS_PER_DAY - 1, slot));
+
+export function yToSlotIndex(offsetY: number, pxPerHour: number): number {
+  const slotPx = pxPerHour / SLOTS_PER_HOUR;
+  return clampSlot(Math.floor(offsetY / slotPx));
+}
+
+export function computeDragSelection(anchorSlot: number, currentSlot: number) {
+  const a = clampSlot(anchorSlot);
+  const b = clampSlot(currentSlot);
+  const startSlot = Math.min(a, b);
+  const endSlot = Math.max(a, b);
+  const slotCount = endSlot - startSlot + 1;
+  return {
+    startSlot,
+    slotCount,
+    startHour: Math.floor(startSlot / SLOTS_PER_HOUR),
+    startMinute: (startSlot % SLOTS_PER_HOUR) * SLOT_MINUTES,
+    estimatedMinutes: slotCount * SLOT_MINUTES,
+  };
+}
+
+export function matchHourInput(raw: string): number | null {
+  const s = raw.trim().toLowerCase();
+  const match = s.match(/^(\d{1,2})\s*(am?|pm?)?$/);
+  if (!match) return null;
+  const num = Number(match[1]);
+  const meridiem = match[2];
+  if (meridiem) {
+    if (num < 1 || num > 12) return null;
+    if (meridiem.startsWith("a")) return num === 12 ? 0 : num;
+    return num === 12 ? 12 : num + 12;
+  }
+  return num >= 0 && num <= 23 ? num : null;
+}
+
+export function matchMinuteInput(raw: string): number | null {
+  const s = raw.trim();
+  if (!/^\d{1,2}$/.test(s)) return null;
+  if (s === "0" || s === "00") return 0;
+  if (s === "1" || s === "15") return 15;
+  if (s === "3" || s === "30") return 30;
+  if (s === "4" || s === "45") return 45;
+  const num = Number(s);
+  if (num < 0 || num > 59) return null;
+  return (Math.round(num / SLOT_MINUTES) * SLOT_MINUTES) % 60;
+}

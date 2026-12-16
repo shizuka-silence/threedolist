@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  blockSegments, buildSlotTimestamp, computeBlockHeightPx, doneBlocks, formatVarianceBadge, groupTasksByDay, monthGrid, shiftDate, weekDays,
+  blockSegments, buildSlotTimestamp, computeBlockHeightPx, computeDragSelection, doneBlocks, formatVarianceBadge, groupTasksByDay, matchHourInput, matchMinuteInput, monthGrid, shiftDate, weekDays, yToSlotIndex,
 } from "./calendar-rules";
 
 describe("doneBlocks", () => {
@@ -227,5 +227,110 @@ describe("groupTasksByDay", () => {
   it("ignores unscheduled tasks", () => {
     const grouped = groupTasksByDay([{ id: "a", scheduledStart: null }]);
     expect(grouped.size).toBe(0);
+  });
+});
+
+describe("computeDragSelection", () => {
+  it("creates a 15-minute selection for a single tapped slot", () => {
+    expect(computeDragSelection(8, 8)).toEqual({
+      startSlot: 8,
+      slotCount: 1,
+      startHour: 2,
+      startMinute: 0,
+      estimatedMinutes: 15,
+    });
+  });
+
+  it("computes duration for a downward drag", () => {
+    expect(computeDragSelection(8, 10)).toEqual({
+      startSlot: 8,
+      slotCount: 3,
+      startHour: 2,
+      startMinute: 0,
+      estimatedMinutes: 45,
+    });
+  });
+
+  it("computes duration for an upward drag", () => {
+    expect(computeDragSelection(10, 7)).toEqual({
+      startSlot: 7,
+      slotCount: 4,
+      startHour: 1,
+      startMinute: 45,
+      estimatedMinutes: 60,
+    });
+  });
+
+  it("clamps slot indices to the 0..95 day range", () => {
+    expect(computeDragSelection(-3, 2)).toEqual({
+      startSlot: 0,
+      slotCount: 3,
+      startHour: 0,
+      startMinute: 0,
+      estimatedMinutes: 45,
+    });
+    expect(computeDragSelection(94, 102)).toEqual({
+      startSlot: 94,
+      slotCount: 2,
+      startHour: 23,
+      startMinute: 30,
+      estimatedMinutes: 30,
+    });
+  });
+});
+
+describe("yToSlotIndex", () => {
+  it("maps timeline Y offsets to 15-minute slot indices", () => {
+    expect(yToSlotIndex(0, 96)).toBe(0);
+    expect(yToSlotIndex(23, 96)).toBe(0);
+    expect(yToSlotIndex(24, 96)).toBe(1);
+    expect(yToSlotIndex(96 * 2 + 30, 96)).toBe(9);
+  });
+
+  it("clamps out-of-range offsets to 0..95", () => {
+    expect(yToSlotIndex(-50, 96)).toBe(0);
+    expect(yToSlotIndex(96 * 30, 96)).toBe(95);
+  });
+});
+
+describe("matchHourInput", () => {
+  it("matches 24-hour numbers and 12-hour numbers with am/pm", () => {
+    expect(matchHourInput("0")).toBe(0);
+    expect(matchHourInput("9")).toBe(9);
+    expect(matchHourInput("12")).toBe(12);
+    expect(matchHourInput("14")).toBe(14);
+    expect(matchHourInput("23")).toBe(23);
+    expect(matchHourInput("2p")).toBe(14);
+    expect(matchHourInput("2pm")).toBe(14);
+    expect(matchHourInput("12a")).toBe(0);
+    expect(matchHourInput("12p")).toBe(12);
+    expect(matchHourInput("11a")).toBe(11);
+  });
+
+  it("returns null for empty or out-of-range input", () => {
+    expect(matchHourInput("")).toBeNull();
+    expect(matchHourInput("25")).toBeNull();
+    expect(matchHourInput("abc")).toBeNull();
+  });
+});
+
+describe("matchMinuteInput", () => {
+  it("matches 15-minute prefixes and snaps two-digit minutes", () => {
+    expect(matchMinuteInput("0")).toBe(0);
+    expect(matchMinuteInput("00")).toBe(0);
+    expect(matchMinuteInput("1")).toBe(15);
+    expect(matchMinuteInput("15")).toBe(15);
+    expect(matchMinuteInput("3")).toBe(30);
+    expect(matchMinuteInput("30")).toBe(30);
+    expect(matchMinuteInput("4")).toBe(45);
+    expect(matchMinuteInput("45")).toBe(45);
+    expect(matchMinuteInput("20")).toBe(15);
+    expect(matchMinuteInput("55")).toBe(0);
+  });
+
+  it("returns null for non-numeric or out-of-range input", () => {
+    expect(matchMinuteInput("")).toBeNull();
+    expect(matchMinuteInput("60")).toBeNull();
+    expect(matchMinuteInput("x")).toBeNull();
   });
 });

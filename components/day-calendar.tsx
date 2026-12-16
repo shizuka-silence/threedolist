@@ -2,15 +2,20 @@
 
 import { DndContext, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from "@dnd-kit/core";
 import { GripVertical, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Receipt } from "@/app/receipts";
 import { reorderTasks, scheduleTask, unscheduleTask } from "@/app/actions/tasks";
 import { useDashboard } from "@/components/dashboard-provider";
 import { ReorderLine, taskDropId, useReorderLine } from "@/components/draggable-task";
+import { QuickCreateTaskDialog } from "@/components/quick-create-task-dialog";
+import { TimeWheelPicker } from "@/components/time-wheel-picker";
 import { moveProject } from "@/lib/project-rules";
 import { SmartMouseSensor, SmartTouchSensor } from "@/components/dnd-sensors";
 import { Button } from "@/components/ui/button";
-import { buildSlotTimestamp, computeBlockHeightPx, continuedSegments, doneBlocks, formatVarianceBadge, projectTint } from "@/lib/calendar-rules";
+import {
+  buildSlotTimestamp, computeBlockHeightPx, computeDragSelection, continuedSegments, doneBlocks, formatVarianceBadge, projectTint,
+  SLOT_MINUTES, SLOTS_PER_HOUR, yToSlotIndex,
+} from "@/lib/calendar-rules";
 
 type CalendarTask = {
   id: string;
@@ -22,12 +27,20 @@ type CalendarTask = {
 };
 
 const FIRST_HOUR = 0;
-const LAST_HOUR = 24; // whole day; the last slot is 11:30 PM
-const PX_PER_HOUR = 64;
-const SLOTS = Array.from({ length: (LAST_HOUR - FIRST_HOUR) * 2 }, (_, i) => ({
-  hour: FIRST_HOUR + Math.floor(i / 2),
-  minute: (i % 2) * 30,
+const LAST_HOUR = 24; // whole day; the last slot is 11:45 PM
+const PX_PER_HOUR = 96; // 24px per 15-minute slot, matching MIN_BLOCK_HEIGHT_PX
+const SLOT_HEIGHT_PX = PX_PER_HOUR / SLOTS_PER_HOUR;
+const SLOTS = Array.from({ length: (LAST_HOUR - FIRST_HOUR) * SLOTS_PER_HOUR }, (_, i) => ({
+  hour: FIRST_HOUR + Math.floor(i / SLOTS_PER_HOUR),
+  minute: (i % SLOTS_PER_HOUR) * SLOT_MINUTES,
 }));
+
+function defaultPickTime() {
+  const now = new Date();
+  const totalMinutes = Math.ceil((now.getHours() * 60 + now.getMinutes()) / SLOT_MINUTES) * SLOT_MINUTES;
+  const clamped = Math.min(totalMinutes, 23 * 60 + 45);
+  return { hour: Math.floor(clamped / 60), minute: clamped % 60 };
+}
 
 // Reordering rows ("task:<id>") follow the pointer; time slots follow the dragged box's top edge, so where you grab it doesn't matter.
 const topEdgeCollision: CollisionDetection = (args) => {
@@ -48,6 +61,19 @@ export function DayCalendar({ day, receipts }: { day: string; receipts: Receipt[
   const { state, run } = useDashboard();
   const tasks: CalendarTask[] = state.tasks;
   const [picking, setPicking] = useState<CalendarTask | null>(null);
+  const [pickTime, setPickTime] = useState<{ hour: number; minute: number }>(defaultPickTime);
+  const [dragSelection, setDragSelection] = useState<{ anchorSlot: number; currentSlot: number } | null>(null);
+  const [creating, setCreating] = useState<{ startHour: number; startMinute: number; estimatedMinutes: number } | null>(null);
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const gestureRef = useRef<{
+    pointerId: number;
+    pointerType: string;
+    startX: number;
+    startY: number;
+    anchorSlot: number;
+    active: boolean;
+    timerId: ReturnType<typeof setTimeout> | null;
+  } | null>(null);
 
   // Small mouse threshold so button clicks still work; touch needs a long-press so swipes still scroll.
   const sensors = useSensors(
@@ -87,6 +113,60 @@ export function DayCalendar({ day, receipts }: { day: string; receipts: Receipt[
     .flatMap(doneBlocks)
     .flatMap((b) => continuedSegments(b.start, b.minutes).filter(({ seg }) => seg.day === day).map((s) => ({ block: b, ...s })));
   const hasElsewhere = tasks.some((t) => t.scheduledStart) && todays.length === 0;
+  const activeSelection = dragSelection ? computeDragSelection(dragSelection.anchorSlot, dragSelection.currentSlot) : null;
+
+  function slotFromClientY(clientY: number) {
+    const rect = timelineRef.current?.getBoundingClientRect();
+    return rect ? yToSlotIndex(clientY - rect.top, PX_PER_HOUR) : 0;
+  }
+
+  function clearGesture() {
+    if (gestureRef.current?.timerId) clearTimeout(gestureRef.current.timerId);
+    gestureRef.current = null;
+    setDragSelection(null);
+  }
+
+  function onTimelinePointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("[data-calendar-block], button")) return;
+    const anchorSlot = slotFromClientY(e.clientY);
+    if (e.pointerType === "touch") {
+      const timerId = setTimeout(() => {
+        if (!gestureRef.current) return;
+        gestureRef.current.active = true;
+        setDragSelection({ anchorSlot, currentSlot: anchorSlot });
+      }, 250);
+      gestureRef.current = { pointerId: e.pointerId, pointerType: e.pointerType, startX: e.clientX, startY: e.clientY, anchorSlot, active: false, timerId };
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    gestureRef.current = { pointerId: e.pointerId, pointerType: e.pointerType, startX: e.clientX, startY: e.clientY, anchorSlot, active: true, timerId: null };
+    setDragSelection({ anchorSlot, currentSlot: anchorSlot });
+  }
+
+  function onTimelinePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    if (!g.active) {
+      if (Math.hypot(e.clientX - g.startX, e.clientY - g.startY) > 8) clearGesture();
+      return;
+    }
+    const currentSlot = slotFromClientY(e.clientY);
+    setDragSelection((prev) => (prev && prev.currentSlot === currentSlot ? prev : { anchorSlot: g.anchorSlot, currentSlot }));
+  }
+
+  function onTimelinePointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    const wasActive = g.active;
+    const anchorSlot = g.anchorSlot;
+    const moved = Math.hypot(e.clientX - g.startX, e.clientY - g.startY);
+    clearGesture();
+    if (!wasActive && (g.pointerType !== "touch" || moved > 8)) return;
+    const endSlot = wasActive ? slotFromClientY(e.clientY) : anchorSlot;
+    const sel = computeDragSelection(anchorSlot, endSlot);
+    setCreating({ startHour: sel.startHour, startMinute: sel.startMinute, estimatedMinutes: sel.estimatedMinutes });
+  }
 
   return (
     <DndContext sensors={sensors} collisionDetection={topEdgeCollision} onDragEnd={onDragEnd}>
@@ -94,14 +174,41 @@ export function DayCalendar({ day, receipts }: { day: string; receipts: Receipt[
         <div>
           <h2 className="mb-2 font-medium">To schedule</h2>
           <ul className="flex flex-col gap-2">
-            {unscheduled.map((t) => <UnscheduledRow key={t.id} task={t} ids={unscheduled.map((u) => u.id)} onPick={() => setPicking(t)} />)}
+            {unscheduled.map((t) => (
+              <UnscheduledRow
+                key={t.id}
+                task={t}
+                ids={unscheduled.map((u) => u.id)}
+                onPick={() => { setPickTime(defaultPickTime()); setPicking(t); }}
+              />
+            ))}
             {unscheduled.length === 0 && <p className="text-sm text-muted-foreground">No unscheduled tasks with an estimate.</p>}
           </ul>
           {noEstimate > 0 && <p className="mt-2 text-sm text-muted-foreground">{noEstimate} task(s) need an estimate before they can be scheduled.</p>}
         </div>
 
-        <div className="relative" style={{ height: SLOTS.length * (PX_PER_HOUR / 2) }}>
+        <div
+          ref={timelineRef}
+          onPointerDown={onTimelinePointerDown}
+          onPointerMove={onTimelinePointerMove}
+          onPointerUp={onTimelinePointerUp}
+          onPointerCancel={clearGesture}
+          className={`relative select-none ${dragSelection ? "touch-none" : ""}`}
+          style={{ height: SLOTS.length * SLOT_HEIGHT_PX }}
+        >
           {SLOTS.map(({ hour, minute }) => <Slot key={slotId(hour, minute)} hour={hour} minute={minute} />)}
+          {activeSelection && (
+            <div
+              aria-hidden
+              style={{
+                top: activeSelection.startSlot * SLOT_HEIGHT_PX,
+                height: activeSelection.slotCount * SLOT_HEIGHT_PX,
+              }}
+              className="pointer-events-none absolute left-16 right-0 z-20 flex items-center rounded-md border-2 border-primary bg-primary/20 px-2 text-xs font-medium text-primary"
+            >
+              {timeLabel(activeSelection.startHour, activeSelection.startMinute)} · {activeSelection.estimatedMinutes}m
+            </div>
+          )}
           {todays.map(({ task: t, seg, fromPrev, toNext }) => (
             <Block
               key={t.id}
@@ -129,23 +236,36 @@ export function DayCalendar({ day, receipts }: { day: string; receipts: Receipt[
       </section>
 
       {picking && (
-        <div role="dialog" aria-label={`Schedule ${picking.title}`} className="fixed inset-x-0 bottom-0 z-20 flex flex-col gap-2 rounded-t-xl border-t bg-background p-4 shadow-lg">
+        <div role="dialog" aria-label={`Schedule ${picking.title}`} className="fixed inset-x-0 bottom-0 z-20 flex flex-col gap-3 rounded-t-xl border-t bg-background p-4 shadow-lg">
           <p className="font-medium">Schedule “{picking.title}”</p>
-          <select
-            defaultValue=""
-            aria-label="Start time"
-            className="h-12 w-full rounded-md border bg-background px-3 text-base"
-            onChange={(e) => {
-              const [hour, minute] = e.target.value.split(":").map(Number);
-              schedule(picking.id, hour, minute);
-              setPicking(null);
-            }}
-          >
-            <option value="" disabled>Pick a start time…</option>
-            {SLOTS.map(({ hour, minute }) => <option key={slotId(hour, minute)} value={slotId(hour, minute)}>{timeLabel(hour, minute)}</option>)}
-          </select>
-          <Button variant="outline" onClick={() => setPicking(null)} className="h-10">Cancel</Button>
+          <TimeWheelPicker
+            hour={pickTime.hour}
+            minute={pickTime.minute}
+            onChange={(hour, minute) => setPickTime({ hour, minute })}
+          />
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setPicking(null)} className="h-10 flex-1">Cancel</Button>
+            <Button
+              onClick={() => {
+                schedule(picking.id, pickTime.hour, pickTime.minute);
+                setPicking(null);
+              }}
+              className="h-10 flex-1"
+            >
+              Schedule
+            </Button>
+          </div>
         </div>
+      )}
+
+      {creating && (
+        <QuickCreateTaskDialog
+          day={day}
+          startHour={creating.startHour}
+          startMinute={creating.startMinute}
+          initialMinutes={creating.estimatedMinutes}
+          onClose={() => setCreating(null)}
+        />
       )}
     </DndContext>
   );
@@ -153,11 +273,12 @@ export function DayCalendar({ day, receipts }: { day: string; receipts: Receipt[
 
 function Slot({ hour, minute }: { hour: number; minute: number }) {
   const { setNodeRef, isOver } = useDroppable({ id: slotId(hour, minute) });
+  const borderClass = minute === 0 ? "" : minute === 30 ? "border-dashed" : "border-dotted border-border/50";
   return (
     <div
       ref={setNodeRef}
-      style={{ height: PX_PER_HOUR / 2 }}
-      className={`flex border-t text-xs text-muted-foreground ${minute === 0 ? "" : "border-dashed"} ${isOver ? "bg-primary/10" : ""}`}
+      style={{ height: SLOT_HEIGHT_PX }}
+      className={`flex border-t text-xs text-muted-foreground hover:bg-primary/5 ${borderClass} ${isOver ? "bg-primary/10" : ""}`}
     >
       <span className="w-16 shrink-0 pt-0.5">{minute === 0 ? timeLabel(hour, 0) : ""}</span>
     </div>
@@ -204,6 +325,7 @@ function Block({ task, top, minutes, fromPrev, toNext, color, onUnschedule }: { 
   const edges = `${fromPrev ? "border-t-0 rounded-t-none" : ""} ${toNext ? "border-b-0 rounded-b-none" : ""}`;
   return (
     <div
+      data-calendar-block
       {...drag}
       style={{ ...drag.style, ...projectTint(color), top, height: computeBlockHeightPx(minutes, PX_PER_HOUR) }}
       className={`absolute left-16 right-0 z-10 select-none rounded-md border bg-primary/15 text-sm md:cursor-grab [-webkit-touch-callout:none] ${edges}`}
@@ -238,6 +360,7 @@ function DoneBlock({ block, top, minutes, fromPrev, toNext }: {
   const edges = `${fromPrev ? "border-t-0 rounded-t-none" : ""} ${toNext ? "border-b-0 rounded-b-none" : ""}`;
   return (
     <div
+      data-calendar-block
       style={{ top, height: Math.max((minutes / 60) * PX_PER_HOUR, 16) }}
       className={`absolute left-16 right-0 overflow-hidden rounded-md border border-emerald-500/40 bg-emerald-500/20 px-2 py-1 text-sm ${edges}`}
     >

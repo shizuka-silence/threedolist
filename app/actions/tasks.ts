@@ -7,7 +7,7 @@ import { generateTaskPrep } from "@/lib/ai";
 import { isUuid, toClientTask } from "@/lib/dashboard-rows";
 import type { OptimisticSubtask, OptimisticTask, TaskSchedule, TextItem } from "@/lib/optimistic-rules";
 import {
-  assertCanComplete, assertValidLoggedMinutes, calculateLoggedMinutes, normalizeAiPrepOutput, normalizeTaskTitle, resolveAiEstimate, type AiPrepParts,
+  assertCanComplete, assertValidLoggedMinutes, calculateLoggedMinutes, normalizeAiPrepOutput, normalizeTaskTitle, parseTaskSchedule, resolveAiEstimate, type AiPrepParts,
 } from "@/lib/task-rules";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { assertCanDeleteTask, assertCanUndoCompletion, findSpawnedCopy, normalizeReflection, reopenedStatus } from "@/lib/receipt-rules";
@@ -41,6 +41,8 @@ export async function createTask(input: {
   estimatedMinutes?: number;
   notes?: string;
   projectId?: string | null;
+  scheduledStart?: string | null;
+  schedule?: TaskSchedule;
 }): Promise<Result & { task?: OptimisticTask }> {
   const { user } = await requireUser();
   if (!user) return { error: "Not signed in." };
@@ -52,6 +54,16 @@ export async function createTask(input: {
   const minutes = input.estimatedMinutes;
   if (minutes !== undefined && (!Number.isInteger(minutes) || minutes <= 0)) {
     return { error: "Estimated minutes must be a whole number above 0." };
+  }
+  const scheduledStart = input.scheduledStart ? new Date(input.scheduledStart) : null;
+  if (scheduledStart && Number.isNaN(scheduledStart.getTime())) return { error: "Invalid scheduled start." };
+  let parsedSchedule: ReturnType<typeof parseTaskSchedule> | undefined;
+  if (input.schedule) {
+    try {
+      parsedSchedule = parseTaskSchedule(input.schedule);
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
   }
 
   if (input.projectId) {
@@ -72,6 +84,9 @@ export async function createTask(input: {
       completionType: input.completionType,
       estimatedMinutes: minutes,
       notes: input.notes?.trim() || null,
+      status: scheduledStart ? "scheduled" : "todo",
+      scheduledStart,
+      ...parsedSchedule,
     })
     .returning();
   return { task: toClientTask(row) };
@@ -413,25 +428,16 @@ export async function updateTaskEstimate(taskId: string, estimatedMinutes: numbe
 export async function updateTaskSchedule(taskId: string, s: TaskSchedule): Promise<Result> {
   const { user } = await requireUser();
   if (!user) return { error: "Not signed in." };
-  const date = (v: string | null) => (v ? new Date(v) : null);
-  const [deadline, repeatUntil] = [date(s.deadline), date(s.repeatUntil)];
-  if ([deadline, repeatUntil].some((d) => d && Number.isNaN(d.getTime()))) return { error: "Invalid date." };
-  if (s.repeatEvery !== null && !s.repeatWeekdays?.length && (!Number.isInteger(s.repeatEvery) || s.repeatEvery < 1 || !s.repeatUnit)) {
-    return { error: "Repeat needs a whole number above 0 and a unit." };
+  let parsed: ReturnType<typeof parseTaskSchedule>;
+  try {
+    parsed = parseTaskSchedule(s);
+  } catch (e) {
+    return { error: (e as Error).message };
   }
-  const weekdays = s.repeatWeekdays?.length ? s.repeatWeekdays : null;
-  if (weekdays && !weekdays.every((n) => Number.isInteger(n) && n >= 0 && n <= 6)) return { error: "Invalid weekday." };
-  const repeating = s.repeatEvery !== null || weekdays !== null;
 
   const updated = await db
     .update(tasks)
-    .set({
-      deadline,
-      repeatEvery: weekdays ? null : s.repeatEvery,
-      repeatWeekdays: weekdays,
-      repeatUnit: repeating && !weekdays ? s.repeatUnit : null,
-      repeatUntil: repeating ? repeatUntil : null,
-    })
+    .set(parsed)
     .where(and(eq(tasks.id, taskId), eq(tasks.userId, user.id)))
     .returning({ id: tasks.id });
   if (updated.length === 0) return { error: "Task not found." };

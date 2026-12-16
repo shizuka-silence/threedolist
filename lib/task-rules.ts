@@ -72,3 +72,35 @@ export function normalizeAiPrepOutput(
     clarifyingQuestions: parts.questions ? usableStrings(input.clarifying_questions, 3, "questions") : [],
   };
 }
+
+export type ScheduleInput = {
+  deadline: string | null;
+  repeatEvery: number | null;
+  repeatWeekdays: number[] | null;
+  repeatUnit: "day" | "week" | "month" | null;
+  repeatUntil: string | null;
+};
+
+/** Validates and normalizes deadline + repeat fields for both createTask and updateTaskSchedule. */
+export function parseTaskSchedule(s: ScheduleInput) {
+  const toDate = (v: string | null) => (v ? new Date(v) : null);
+  const [deadline, repeatUntil] = [toDate(s.deadline), toDate(s.repeatUntil)];
+  if ([deadline, repeatUntil].some((d) => d && Number.isNaN(d.getTime()))) {
+    throw new Error("Invalid date.");
+  }
+  const weekdays = s.repeatWeekdays?.length ? s.repeatWeekdays : null;
+  if (weekdays && !weekdays.every((n) => Number.isInteger(n) && n >= 0 && n <= 6)) {
+    throw new Error("Invalid weekday.");
+  }
+  if (s.repeatEvery !== null && !weekdays && (!Number.isInteger(s.repeatEvery) || s.repeatEvery < 1 || !s.repeatUnit)) {
+    throw new Error("Repeat needs a whole number above 0 and a unit.");
+  }
+  const repeating = s.repeatEvery !== null || weekdays !== null;
+  return {
+    deadline,
+    repeatEvery: weekdays ? null : s.repeatEvery,
+    repeatWeekdays: weekdays,
+    repeatUnit: repeating && !weekdays ? s.repeatUnit : null,
+    repeatUntil: repeating ? repeatUntil : null,
+  };
+}

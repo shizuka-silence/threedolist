@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertCanComplete, assertValidLoggedMinutes, calculateLoggedMinutes, normalizeAiPrepOutput, normalizeTaskTitle, resolveAiEstimate } from "./task-rules";
+import { assertCanComplete, assertValidLoggedMinutes, calculateLoggedMinutes, normalizeAiPrepOutput, normalizeTaskTitle, parseTaskSchedule, resolveAiEstimate } from "./task-rules";
 
 describe("assertCanComplete (proof-of-work gate)", () => {
   it("throws for a proof task with no proofs", () => {
@@ -204,5 +204,43 @@ describe("normalizeTaskTitle", () => {
     expect(() => normalizeTaskTitle("")).toThrow();
     expect(() => normalizeTaskTitle("   ")).toThrow();
     expect(() => normalizeTaskTitle("x".repeat(201))).toThrow();
+  });
+});
+
+describe("parseTaskSchedule", () => {
+  it("parses deadline and drops repeatUntil when not repeating", () => {
+    const parsed = parseTaskSchedule({
+      deadline: "2026-12-14T15:00:00.000Z",
+      repeatEvery: null,
+      repeatWeekdays: null,
+      repeatUnit: null,
+      repeatUntil: "2026-12-31T23:59:59.999Z",
+    });
+    expect(parsed.deadline?.toISOString()).toBe("2026-12-14T15:00:00.000Z");
+    expect(parsed.repeatEvery).toBeNull();
+    expect(parsed.repeatWeekdays).toBeNull();
+    expect(parsed.repeatUnit).toBeNull();
+    expect(parsed.repeatUntil).toBeNull();
+  });
+
+  it("gives repeatWeekdays priority over repeatEvery", () => {
+    const parsed = parseTaskSchedule({
+      deadline: null,
+      repeatEvery: 2,
+      repeatWeekdays: [1, 3, 5],
+      repeatUnit: "week",
+      repeatUntil: "2026-12-31T23:59:59.999Z",
+    });
+    expect(parsed.repeatEvery).toBeNull();
+    expect(parsed.repeatWeekdays).toEqual([1, 3, 5]);
+    expect(parsed.repeatUnit).toBeNull();
+    expect(parsed.repeatUntil?.toISOString()).toBe("2026-12-31T23:59:59.999Z");
+  });
+
+  it("throws on invalid dates, intervals, or weekdays", () => {
+    expect(() => parseTaskSchedule({ deadline: "bad", repeatEvery: null, repeatWeekdays: null, repeatUnit: null, repeatUntil: null })).toThrow();
+    expect(() => parseTaskSchedule({ deadline: null, repeatEvery: 0, repeatWeekdays: null, repeatUnit: "day", repeatUntil: null })).toThrow();
+    expect(() => parseTaskSchedule({ deadline: null, repeatEvery: 2, repeatWeekdays: null, repeatUnit: null, repeatUntil: null })).toThrow();
+    expect(() => parseTaskSchedule({ deadline: null, repeatEvery: null, repeatWeekdays: [7], repeatUnit: null, repeatUntil: null })).toThrow();
   });
 });
