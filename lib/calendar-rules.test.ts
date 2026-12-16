@@ -105,6 +105,10 @@ describe("blockSegments", () => {
       { day: "2026-11-19", topMinutes: 0, minutes: 15 },
     ]);
   });
+
+  it("keeps a 0-minute block as a single 0-minute segment", () => {
+    expect(blockSegments(at(18, 23, 30), 0)).toEqual([{ day: "2026-11-18", topMinutes: 1410, minutes: 0 }]);
+  });
 });
 
 describe("formatVarianceBadge", () => {

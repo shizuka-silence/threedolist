@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { dismissTriageItem, promoteTriageItem } from "@/app/actions/triage";
 import { useDashboard } from "@/components/dashboard-provider";
 import { formatDeadline } from "@/lib/deadline";
@@ -49,12 +49,15 @@ const CATEGORY_BADGE: Record<TriageCategory, string> = {
   announcement: "border-emerald-500/20 bg-emerald-500/10 text-emerald-300",
 };
 
+const emptySubscribe = () => () => {};
+
 export function TriageCard({ id, category, sourceSubject, summary, suggestedAction, sourceUrl, deadline, sourceBody, onReclassify }: Props) {
   const defaults = buildPromotionTaskPayload({ category, sourceSubject, summary, suggestedAction });
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(defaults.title);
   const [completionType, setCompletionType] = useState(defaults.completionType);
   const { run } = useDashboard();
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   // The card disappears at once; a failure restores it and the dashboard banner explains why.
   function promote(overrides?: { title: string; completionType: "tick" | "proof" }) {
@@ -74,7 +77,7 @@ export function TriageCard({ id, category, sourceSubject, summary, suggestedActi
       <p className="font-medium">{sourceSubject}</p>
       {summary && <p className="truncate font-mono text-xs text-zinc-400">{summary}</p>}
       {suggestedAction && <p className="text-sm">Suggested: {suggestedAction}</p>}
-      {deadline && <p className="text-sm text-amber-300" suppressHydrationWarning>Due {formatDeadline(deadline)}</p>}
+      {deadline && mounted && <p className="text-sm text-amber-300">Due {formatDeadline(deadline)}</p>}
       {sourceUrl && (
         <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-sky-400 underline underline-offset-2">
           Open email ↗

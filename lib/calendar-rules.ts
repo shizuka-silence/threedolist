@@ -9,7 +9,10 @@ export function computeBlockHeightPx(estimatedMinutes: number | null, pixelsPerH
 
 /** Splits a block at each local midnight so the part past the day's end shows at the top of the next day. */
 export function blockSegments(start: Date, estimatedMinutes: number | null): { day: string; topMinutes: number; minutes: number }[] {
-  let remaining = estimatedMinutes || DEFAULT_ESTIMATE_MINUTES;
+  if (estimatedMinutes === 0) {
+    return [{ day: toDayStr(start), topMinutes: start.getHours() * 60 + start.getMinutes(), minutes: 0 }];
+  }
+  let remaining = estimatedMinutes ?? DEFAULT_ESTIMATE_MINUTES;
   let cursor = start;
   const segments = [];
   while (remaining > 0) {

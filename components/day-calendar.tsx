@@ -10,7 +10,7 @@ import { ReorderLine, taskDropId, useReorderLine } from "@/components/draggable-
 import { moveProject } from "@/lib/project-rules";
 import { SmartMouseSensor, SmartTouchSensor } from "@/components/dnd-sensors";
 import { Button } from "@/components/ui/button";
-import { buildSlotTimestamp, computeBlockHeightPx, continuedSegments, doneBlocks, formatVarianceBadge, projectTint, toDayStr } from "@/lib/calendar-rules";
+import { buildSlotTimestamp, computeBlockHeightPx, continuedSegments, doneBlocks, formatVarianceBadge, projectTint } from "@/lib/calendar-rules";
 
 type CalendarTask = {
   id: string;
@@ -83,7 +83,9 @@ export function DayCalendar({ day, receipts }: { day: string; receipts: Receipt[
   const noEstimate = tasks.filter((t) => !t.scheduledStart && !t.estimatedMinutes).length;
   // Finished work: server receipts (real timer sessions) plus tasks completed this session, which have no sessions yet.
   const sessionDone = state.completedTasks.filter((t) => !receipts.some((r) => r.id === t.id)).map((t) => ({ ...t, sessions: [] }));
-  const dones = [...receipts, ...sessionDone].flatMap(doneBlocks).filter((b) => toDayStr(b.start) === day);
+  const dones = [...receipts, ...sessionDone]
+    .flatMap(doneBlocks)
+    .flatMap((b) => continuedSegments(b.start, b.minutes).filter(({ seg }) => seg.day === day).map((s) => ({ block: b, ...s })));
   const hasElsewhere = tasks.some((t) => t.scheduledStart) && todays.length === 0;
 
   return (
@@ -112,7 +114,16 @@ export function DayCalendar({ day, receipts }: { day: string; receipts: Receipt[
               onUnschedule={() => run({ type: "task/unschedule", id: t.id }, () => unscheduleTask(t.id))}
             />
           ))}
-          {dones.map((b, i) => <DoneBlock key={`${b.id}-${i}`} block={b} />)}
+          {dones.map(({ block, seg, fromPrev, toNext }, i) => (
+            <DoneBlock
+              key={`${block.id}-${i}`}
+              block={block}
+              top={((seg.topMinutes - FIRST_HOUR * 60) / 60) * PX_PER_HOUR}
+              minutes={seg.minutes}
+              fromPrev={fromPrev}
+              toNext={toNext}
+            />
+          ))}
         </div>
         {hasElsewhere && <p className="text-sm text-muted-foreground">Nothing scheduled for this day; other days have blocks.</p>}
       </section>
@@ -217,12 +228,18 @@ function Block({ task, top, minutes, fromPrev, toNext, color, onUnschedule }: { 
 }
 
 // What actually happened: not draggable. Full width is fine since the past can't be scheduled into.
-function DoneBlock({ block }: { block: { title: string; start: Date; minutes: number } }) {
-  const top = ((block.start.getHours() * 60 + block.start.getMinutes()) / 60) * PX_PER_HOUR;
+function DoneBlock({ block, top, minutes, fromPrev, toNext }: {
+  block: { title: string; minutes: number };
+  top: number;
+  minutes: number;
+  fromPrev: boolean;
+  toNext: boolean;
+}) {
+  const edges = `${fromPrev ? "border-t-0 rounded-t-none" : ""} ${toNext ? "border-b-0 rounded-b-none" : ""}`;
   return (
     <div
-      style={{ top, height: Math.max((block.minutes / 60) * PX_PER_HOUR, 16) }}
-      className="absolute left-16 right-0 overflow-hidden rounded-md border border-emerald-500/40 bg-emerald-500/20 px-2 py-1 text-sm"
+      style={{ top, height: Math.max((minutes / 60) * PX_PER_HOUR, 16) }}
+      className={`absolute left-16 right-0 overflow-hidden rounded-md border border-emerald-500/40 bg-emerald-500/20 px-2 py-1 text-sm ${edges}`}
     >
       <p className="truncate leading-tight">{block.title}</p>
       <p className="truncate text-xs text-muted-foreground">Done: {block.minutes}m</p>

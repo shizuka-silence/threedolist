@@ -1,7 +1,7 @@
 "use client";
 
 import imageCompression from "browser-image-compression";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   addSubtask, addTaskProof, completeTask, deleteTask, addTaskNote, removeSubtask, removeTaskNote, removeTaskProof, runAiTaskPrep, startTaskTimer, stopTaskTimer, toggleSubtask,
   logTaskMinutes, updateTaskEstimate, updateTaskSchedule, updateTaskTitle,
@@ -16,6 +16,7 @@ import { calculateLoggedMinutes } from "@/lib/task-rules";
 // Elements that keep their own double-click behavior instead of toggling the card.
 const CONTROLS = "input, button, a, label, select, textarea, img";
 const DAY_NAMES =["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const emptySubscribe = () => () => {};
 
 type Props = TaskSchedule & {
   id: string;
@@ -183,6 +184,7 @@ export function TaskCard({
   // "Repeat until" is a whole day, so it runs to the end of that day (a deadline with a time still counts on the last day).
   const endOfDayIso = (date: string) => (date ? `${date}T23:59:59.999Z` : null);
   const overdue = isOverdue(deadline, Date.now());
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
   const project = projects.find((p) => p.id === projectId);
   const completeNow = () =>
     run({ type: "task/complete", id, at: new Date().toISOString() }, () => completeTask(id), (r) =>
@@ -240,7 +242,7 @@ export function TaskCard({
                 {project.name}
               </span>
             )}
-            {deadline && <span className={overdue ? "font-medium text-red-400" : ""} suppressHydrationWarning>Due {formatDeadline(deadline)}</span>}
+            {deadline && mounted && <span className={overdue ? "font-medium text-red-400" : ""}>Due {formatDeadline(deadline)}</span>}
             {repeatWeekdays?.length ? (
               <span>↻ {repeatWeekdays.map((n) => DAY_NAMES[n]).join(", ")}</span>
             ) : repeatEvery ? (
