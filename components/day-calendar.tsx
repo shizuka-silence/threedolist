@@ -2,7 +2,7 @@
 
 import { DndContext, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from "@dnd-kit/core";
 import { GripVertical, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Receipt } from "@/app/receipts";
 import { reorderTasks, scheduleTask, unscheduleTask } from "@/app/actions/tasks";
 import { useDashboard } from "@/components/dashboard-provider";
@@ -114,6 +114,17 @@ export function DayCalendar({ day, receipts }: { day: string; receipts: Receipt[
     .flatMap((b) => continuedSegments(b.start, b.minutes).filter(({ seg }) => seg.day === day).map((s) => ({ block: b, ...s })));
   const hasElsewhere = tasks.some((t) => t.scheduledStart) && todays.length === 0;
   const activeSelection = dragSelection ? computeDragSelection(dragSelection.anchorSlot, dragSelection.currentSlot) : null;
+
+  useEffect(() => {
+    if (!picking && !dragSelection) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (picking) setPicking(null);
+      if (dragSelection) clearGesture();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picking, dragSelection]);
 
   function slotFromClientY(clientY: number) {
     const rect = timelineRef.current?.getBoundingClientRect();
